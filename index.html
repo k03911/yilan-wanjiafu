@@ -62,15 +62,18 @@ main{padding:12px 16px}
 .notice{color:#eb5500;font-weight:700;font-size:15px;margin:2px 0 10px}
 .status{color:var(--muted);font-size:13px;margin:4px 0 10px}
 .rfilter{width:100%;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:15px;margin:2px 0 10px;background:var(--card);color:inherit}
-.item{display:flex;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:10px}
+.item{display:flex;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:10px}
 .item img{width:72px;height:72px;object-fit:contain;border-radius:8px;background:#fff;flex:none}
 .item .noimg{width:72px;height:72px;flex:none;border-radius:8px;background:#fff;color:var(--muted);
   display:flex;align-items:center;justify-content:center;font-size:11px;text-align:center}
 .item .info{flex:1;min-width:0}
 .item .name{font-weight:600;font-size:14px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .item .meta{color:var(--muted);font-size:12px;margin-top:2px}
-.bcbtn{display:block;margin-top:6px;background:#fff;border:0;border-radius:6px;padding:4px 6px;width:max-content;max-width:100%;cursor:zoom-in}
-.bcbtn svg{display:block;height:44px;width:auto}
+/* 條碼只向右擴大到卡片內容區右邊，模組隨寬度放大，刷碼機才刷得到；
+   高度維持原本 36px，不上下變高 */
+.bcbtn{display:block;margin-top:6px;background:#fff;border:0;border-radius:6px;padding:5px 8px;width:100%;cursor:zoom-in}
+.bcbtn svg{display:block;width:100%;height:36px}
+.bcnum{display:block;text-align:center;color:#000;font:12.5px/1.35 ui-monospace,Menlo,Consolas,monospace;letter-spacing:1px;margin-top:2px}
 .price{margin-top:4px;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
 .price b{color:var(--price);font-size:17px}
 .price s{color:var(--muted);font-size:12px}
@@ -80,16 +83,21 @@ main{padding:12px 16px}
 .hint{margin-top:5px;background:#fff4e6;color:#c2410c;border-radius:6px;padding:4px 8px;font-size:12.5px;font-weight:700}
 .hint.warn{background:#ffe3e3;color:#c92a2a}
 @media (prefers-color-scheme:dark){.hint{background:#3b2a1a;color:#ffc078}.hint.warn{background:#3b1f1f;color:#ff8787}}
-.row{display:flex;justify-content:space-between;align-items:center;margin-top:6px;gap:8px}
-.qty{display:flex;align-items:center;border:1px solid var(--line);border-radius:8px;overflow:hidden;flex:none}
-.qty button{width:36px;height:36px;border:0;background:var(--bg);color:var(--text);font-size:18px;box-shadow:none;background-image:none}
-.qty input{width:48px;min-width:48px;height:36px;border:0;text-align:center;font-size:16px;font-weight:600;background:var(--card);color:var(--text);padding:0;flex:none}
-.nosub{display:flex;align-items:center;gap:4px;font-size:13px;color:var(--text);white-space:nowrap;margin-left:auto;min-height:36px}
-.nosub input{width:18px;height:18px;accent-color:#2b61af;margin:0;flex:none}
+/* 數量＋請勿更換＋加入/移除整排均勻填滿卡片寬度：三者都可伸展，
+   手機較寬時多出的空間平均分給三者（數量鍵、請勿更換點選區、按鈕
+   一起變寬、更好按），＋和請勿更換之間不再留一大段空白；
+   360px 手機上右欄約 226px，三者基本寬加間距約 224px，仍收在框內；
+   更窄的手機允許換行，絕不溢出框外。max-width 避免寬螢幕上被拉得過寬 */
+.row{display:flex;align-items:center;justify-content:space-between;margin-top:6px;gap:6px;flex-wrap:wrap;max-width:100%}
+.qty{display:flex;align-items:center;border:1px solid var(--line);border-radius:8px;overflow:hidden;flex:1 1 96px;max-width:156px}
+.qty button{flex:1 1 30px;min-width:26px;height:38px;border:0;background:var(--bg);color:var(--text);font-size:18px;box-shadow:none;background-image:none;padding:0}
+.qty input{flex:1.2 1 34px;min-width:32px;height:38px;border:0;text-align:center;font-size:16px;font-weight:600;background:var(--card);color:var(--text);padding:0}
+.nosub{display:flex;align-items:center;justify-content:center;gap:2px;font-size:12px;color:var(--text);white-space:nowrap;min-height:38px;flex:1 1 66px;max-width:148px}
+.nosub input{width:16px;height:16px;accent-color:#2b61af;margin:0;flex:none}
 .nosub.on{color:#2b61af;font-weight:700}
-.add{border:0;border-radius:8px;background:var(--brand);color:#fff;padding:7px 12px;font-size:14px;font-weight:600;white-space:nowrap;flex:none}
+.add{border:0;border-radius:8px;background:var(--brand);color:#fff;height:38px;padding:0;font-size:14px;font-weight:600;white-space:nowrap;flex:1 1 48px;min-width:48px;max-width:88px;text-align:center}
 .add.in{background:var(--ok)}
-.del{border:0;background:none;color:var(--muted);font-size:13px;text-decoration:underline;white-space:nowrap;padding:0 2px;min-height:32px}
+.del{border:0;background:none;color:var(--muted);font-size:13px;text-decoration:underline;white-space:nowrap;padding:0 2px;min-height:32px;flex:1 1 36px;min-width:36px;max-width:88px;text-align:center}
 .bar{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);z-index:6;
   padding:10px 16px calc(10px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
   display:flex;align-items:center;gap:10px}
@@ -125,7 +133,8 @@ dialog .btns button.primary{background:var(--brand);color:#fff;font-weight:700}
 .bcbig{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.75);display:flex;flex-direction:column;
   align-items:center;justify-content:center;padding:20px;border:0;width:100%}
 .bcbig .box{background:#fff;border-radius:12px;padding:18px 16px;width:min(92vw,520px);text-align:center;color:#111;display:block}
-.bcbig svg{width:100%;height:auto;display:block}
+.bcbig svg{width:100%;height:110px;display:block}
+.bcbig .bcnum{font-size:17px;margin-top:6px}
 .bcbig .n{font-weight:700;font-size:16px;margin-bottom:10px;display:block}
 .bcbig .c{margin-top:12px;color:#fff;font-size:14px}
 #saveView{display:none;position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.92);overflow:auto;padding:16px}
@@ -298,14 +307,16 @@ function eanBits(c) {
   return "101" + left + "01010" + right + "101";
 }
 function eanSvg(c) {
-  var bits = eanBits(c), q = 9, w = bits.length + q * 2, h = 60, rects = "";
+  /* 左右各留 9 個模組寬的白色靜區（quiet zone），掃描器才辨識得到起訖。
+     preserveAspectRatio="none" 讓條紋模組隨容器寬度等比放大（向量不糊），
+     數字另外用 HTML 排，才不會被橫向拉寬變形。 */
+  var bits = eanBits(c), q = 9, w = bits.length + q * 2, h = 36, rects = "";
   for (var i = 0; i < bits.length; i++)
     if (bits[i] === "1") rects += '<rect x="' + (i + q) + '" y="0" width="1" height="' + h + '"/>';
-  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + w + " " + (h + 12) +
-    '" shape-rendering="crispEdges" role="img" aria-label="條碼 ' + esc(c) + '">' +
-    '<rect width="' + w + '" height="' + (h + 12) + '" fill="#fff"/><g fill="#000">' + rects + "</g>" +
-    '<text x="' + (w / 2) + '" y="' + (h + 10) + '" font-size="10" text-anchor="middle" font-family="monospace" fill="#000">' +
-    esc(c) + "</text></svg>";
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + w + " " + h +
+    '" preserveAspectRatio="none" shape-rendering="crispEdges" role="img" aria-label="條碼 ' + esc(c) + '">' +
+    '<rect width="' + w + '" height="' + h + '" fill="#fff"/><g fill="#000">' + rects + "</g></svg>" +
+    '<span class="bcnum" aria-hidden="true">' + esc(c) + "</span>";
 }
 
 /* ---- 條碼對照表：向介面抓條碼單（catall），存在手機 IndexedDB，
@@ -384,7 +395,9 @@ function backfillBarcodes() {
       if (bc) { list[id].bc = bc; changed = true; }
     }
   });
-  if (changed) { save(); if (tab === "list") render(); }
+  if (changed) save();
+  /* 條碼只顯示在採購清單；對照表晚到補上條碼時，只有正在看清單才重畫 */
+  if (changed && tab === "list") render();
 }
 
 /* ---- 狀態 ---- */
@@ -495,7 +508,7 @@ function card(it, inList) {
     ? qtyBox(it, qty) + box + '<button type="button" class="plain del" data-a="del" data-id="' + esc(it.id) + '">移除</button>'
     : qtyBox(it, qty) + box + '<button type="button" class="add' + (list[it.id] ? " in" : "") +
       '" data-a="add" data-id="' + esc(it.id) + '">' + (list[it.id] ? "再加" : "加入") + "</button>";
-  var bc = inList ? bcOf(it) : "";
+  var bc = inList ? bcOf(it) : ""; /* 只有採購清單顯示全寬條碼，搜尋結果維持原樣不顯示 */
   var img = it.img
     ? '<img src="' + esc(it.img) + '" alt="" loading="lazy" onerror="this.outerHTML=\'<div class=noimg>商品圖片</div>\'">'
     : '<div class="noimg" aria-hidden="true">商品圖片</div>';
@@ -900,14 +913,21 @@ function drawList() {
   var W = 1200, P = 48, TH = 76;
   var font = '"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif';
   var cols = { thumb: P, name: P + TH + 18, note: 806, qty: 932, price: 1050, sub: W - P };
-  var BC = { x: 538, w: 192, mod: 2 };
+  /* 條碼改放品名下方整行只向右擴大：模組 2→6px（含左右各 9 模組白色靜區，
+     EAN-13 總寬 113×6=678），圖片在手機全寬顯示時模組約 2px，刷碼機才刷得到；
+     高度維持原本，不上下變高 */
+  var BC = { x: P, w: 682, mod: 6, bh: 48 };
   var c = document.createElement("canvas");
   var ctx = c.getContext("2d");
   var bcFor = function (it) { var b = bcOf(it); return b && eanOk(b) ? b : ""; };
   var rows = items.map(function (it) {
     ctx.font = "600 30px " + font;
-    var lines = wrapLines(ctx, it.name, (bcFor(it) ? BC.x - 12 : cols.note - 70) - cols.name);
-    return { it: it, lines: lines, h: Math.max(lines.length * 40 + 52, 104) };
+    var lines = wrapLines(ctx, it.name, cols.note - 70 - cols.name);
+    var bc = bcFor(it);
+    var topH = Math.max(TH, lines.length * 40 + 30);
+    return { it: it, lines: lines, bc: bc, topH: topH,
+      h: bc ? 16 + topH + 12 + BC.bh + 26 + 14
+            : Math.max(lines.length * 40 + 52, 104) };
   });
   var headerH = 300, tableHead = 64, footH = 150;
   var H = headerH + tableHead + rows.reduce(function (s, r) { return s + r.h; }, 0) + footH;
@@ -950,9 +970,8 @@ function drawList() {
   ctx.fillStyle = "#f1f3f5"; ctx.fillRect(0, y, W, tableHead);
   ctx.fillStyle = "#495057"; ctx.font = "600 26px " + font;
   var mid = y + tableHead / 2;
-  ctx.textAlign = "left"; ctx.fillText("品名／編號", cols.name, mid);
+  ctx.textAlign = "left"; ctx.fillText("品名／編號／條碼", cols.name, mid);
   ctx.textAlign = "center";
-  ctx.fillText("條碼", BC.x + BC.w / 2, mid);
   ctx.fillText("備註", cols.note, mid);
   ctx.textAlign = "right";
   ctx.fillText("數量", cols.qty, mid);
@@ -965,7 +984,7 @@ function drawList() {
     var it = r.it, sub = lineTotal(it);
     total += sub;
     if (i % 2) { ctx.fillStyle = "#fafbfc"; ctx.fillRect(0, y, W, r.h); }
-    var ty = y + (r.h - TH) / 2;
+    var ty = r.bc ? y + 16 : y + (r.h - TH) / 2;
     ctx.fillStyle = "#eef3fa"; ctx.fillRect(cols.thumb, ty, TH, TH);
     ctx.fillStyle = "#2b61af"; ctx.font = "600 20px " + font;
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -982,17 +1001,21 @@ function drawList() {
     ctx.fillText(it.id + (it.unit ? "・" + it.unit + "入" : "") +
       (it.unavailable ? "・查無／下架" : ""), cols.name, y + 16 + r.lines.length * 40);
 
-    var bc = bcFor(it);
+    var bc = r.bc;
     if (bc) {
-      var bits = eanBits(bc), bw = bits.length * BC.mod;
-      var bx = BC.x + (BC.w - bw) / 2;
-      var bh = Math.min(62, r.h - 40), by = y + (r.h - bh - 22) / 2;
+      var bits = eanBits(bc), q = 9;
+      var totalW = (bits.length + q * 2) * BC.mod;
+      var bx = BC.x + (BC.w - totalW) / 2 + q * BC.mod;
+      var by = y + 16 + r.topH + 12;
+      /* 白底含左右靜區，隔行底色也不會侵入 */
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(BC.x, by - 6, BC.w, BC.bh + 32);
       ctx.fillStyle = "#000000";
       for (var k2 = 0; k2 < bits.length; k2++)
-        if (bits[k2] === "1") ctx.fillRect(bx + k2 * BC.mod, by, BC.mod, bh);
-      ctx.font = "400 18px monospace";
+        if (bits[k2] === "1") ctx.fillRect(bx + k2 * BC.mod, by, BC.mod, BC.bh);
+      ctx.font = "400 22px monospace";
       ctx.textAlign = "center"; ctx.textBaseline = "top";
-      ctx.fillText(bc, BC.x + BC.w / 2, by + bh + 2);
+      ctx.fillText(bc, BC.x + BC.w / 2, by + BC.bh + 3);
       ctx.textAlign = "left";
     }
     var chips = [];
