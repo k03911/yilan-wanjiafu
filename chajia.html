@@ -67,7 +67,14 @@ main{padding:12px 16px}
 .item{position:relative;display:flex;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:10px;
 content-visibility:auto;contain-intrinsic-size:auto 150px}
 .item .imgwrap{width:72px;height:72px;flex:none}
-.item img{width:100%;height:100%;object-fit:contain;border-radius:8px;background:#fff;display:block}
+/* 有圖才包成按鈕點按放大（沒圖的「商品圖片」佔位不包、點了不放大）；
+按鈕只占商品圖本身那格，常叫拖曳把手在圖下方、互不重疊，
+按住把手拖曳照舊，點圖片才放大 */
+.item .imgbtn{width:100%;height:100%;border:0;padding:0;background:#fff;border-radius:8px;
+display:block;cursor:zoom-in;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.item .imgbtn:disabled{cursor:default}
+.item img{width:100%;height:100%;object-fit:contain;border-radius:8px;background:#fff;display:block;
+user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
 .item .noimg{width:100%;height:100%;border-radius:8px;background:#fff;color:var(--muted);
 display:flex;align-items:center;justify-content:center;font-size:11px;text-align:center}
 /* 星星在商品卡右上角空白處（品名右邊、卡片右緣內側），不蓋商品圖：
@@ -230,6 +237,11 @@ align-items:center;justify-content:center;padding:20px;border:0;width:100%}
 .bcbig .n{font-weight:700;font-size:16px;margin-bottom:10px;display:block}
 .bcbig .p{font-weight:800;font-size:18px;color:#eb5500;margin-bottom:10px;display:block}
 .bcbig .c{margin-top:12px;color:#fff;font-size:14px}
+/* 點商品圖全螢幕放大（比照購物車）：沿用條碼放大的暗底全螢幕框，
+白底盒裡商品圖盡量放大、附品名，點任意處關閉 */
+.imgbig{cursor:zoom-out}
+.imgbig .box{width:min(94vw,640px)}
+.imgbig img{width:100%;max-height:72vh;object-fit:contain;background:#fff;border-radius:8px;display:block}
 /* 下方中央藍色圓形掃描按鈕（比照康達盛通 App） */
 .scanbtn{position:fixed;left:calc(50% - 35px);
 bottom:calc(14px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
@@ -370,8 +382,12 @@ border-radius:12px;padding:14px}
 只靠較小的內距/行距保持緊湊（安全量不占一行、條碼上移），
 條碼寬高不縮、仍左緣對齊品名欄向右到卡片邊緣；其他列表卡片維持原大小。
 搜尋結果每件商品直接顯示條碼圖片（向右加寬、高度不變），方便刷碼查價。
-加速：開啟時背景預載全商品資料（catall）與促銷清單存手機（IndexedDB），
-搜尋/條碼反查/掃描/促銷都本機即時比對；每次開啟先問 catver 期別，
+加速：開啟時背景預載全商品資料（catall）、促銷清單與熱門標籤結果
+（年菜預購/交換禮物/安心價等線上專屬分類，品名裡沒有標籤字、
+本機比對不到）存手機（IndexedDB，換檔覆蓋不累積），
+開啟時背景逐一預載標籤結果，點標籤即時顯示、背景再更新；
+搜尋/條碼反查/掃描/促銷都本機即時比對，本機查無先顯示「搜尋中…」
+等線上結果回來才判定查無，不先閃「找不到」；每次開啟先問 catver 期別，
 換檔就背景下載更新（先用舊快取搜尋不中斷），超過 6 小時也背景檢查。
 沒有購物車、採購清單、訂購人資料與分享圖片。 */
 var GAS = "https://script.google.com/macros/s/AKfycbwUO_YYugwDX0XqYYDKjz6oxaJG8SZeKvpkJpbrlLRmv6OAkArbb5OL6Sjhia6V4RUo/exec";
@@ -406,9 +422,9 @@ return fetch(GAS + "?" + new URLSearchParams(params)).then(function (r) { return
 .then(function (j) { if (!j.ok) throw new Error(j.error || "讀取失敗"); return j;});
 }
 var searchCache = {}, pendingSearch = {};
-function searchCached(q) {
+function searchCached(q, force) {
 var hit = searchCache[q];
-if (hit && Date.now() - hit.t < SEARCH_TTL) return Promise.resolve(hit.j);
+if (!force && hit && Date.now() - hit.t < SEARCH_TTL) return Promise.resolve(hit.j);
 if (pendingSearch[q]) return pendingSearch[q];
 pendingSearch[q] = api({ action: "search", q: q, pages: 4}).then(function (j) {
 searchCache[q] = { t: Date.now(), j: j};
@@ -597,10 +613,11 @@ syncFavs(!!isUpdate); /* 換檔：常叫收藏直接覆蓋新資料，不在新�
 bcSettled();
 setDataMsg(readyMsg());
 /* 資料剛到（或換檔更新完成）：搜尋/冷藏/常叫畫面改用本機結果，分類/促銷畫面只補條碼 */
-if (viewKind === "search" && lastQ) doSearch(lastQ);
+if (viewKind === "search" && lastQ) doSearch(lastQ, true);
 else if (viewKind === "cold") showCold(true);
 else if (viewKind === "fav") showFav(true);
 else refreshCards();
+prefetchHotTags(); /* 本機查無的標籤（年菜預購等）背景預載結果 */
 return true;
 }
 /* 每次開啟先問介面目前期別，跟手機快取比對：
@@ -617,6 +634,7 @@ return fetch(GAS + "?action=catall").then(function (r) { return r.json();})
 .then(function (d) {
 if (!d ||!d.ok) throw new Error("catall");
 catUse(d, hadCache);
+prefetchHotTags(true); /* 標籤結果也換新檔期的，背景覆蓋、不累積 */
 if (hadCache) toast("資料已更新到最新檔期");
 return idb("readwrite", function (st) {
 return st.put({ ver: d.ver, rows: d.rows, t: Date.now()}, "cat");
@@ -624,7 +642,7 @@ return st.put({ ver: d.ver, rows: d.rows, t: Date.now()}, "cat");
 });
 })
 .catch(function () {
-if (!CAT) { bcState = "failed"; bcSettled(); refreshCards();}
+if (!CAT) { bcState = "failed"; bcSettled(); refreshCards(); prefetchHotTags();}
 else setDataMsg(readyMsg()); /* 檢查失敗就先用快取，下次開啟再檢查 */
 });
 }
@@ -678,6 +696,77 @@ promoCache.half? promoCache.half.t || 0: 0);
 if (!t || Date.now() - t > CACHE_TTL) refreshPromos();
 })
 .catch(function () { refreshPromos();});
+}
+/* 熱門標籤結果預載：年菜預購/交換禮物/安心價是線上專屬分類，
+商品品名裡沒有標籤字，本機全商品資料比對不到（實測 0 筆），
+以前點了先閃「找不到」、要等遠端搜尋回來才跳出來。比照促銷清單：
+開啟時背景逐一抓每個這類標籤的結果存手機（IndexedDB），點標籤即時顯示，
+超過 6 小時或換檔期才背景更新覆蓋，不擋畫面；
+標籤清單換了就清掉不在清單裡的舊標籤快取，覆蓋更新、不累積變大。
+促銷標籤（買一送一/第二件五折）有自己的促銷清單預載，不在這裡重複抓 */
+var tagCache = {}; /* 標籤字 -> { items, t } */
+var tagCacheLoaded = false, tagFetching = {}, tagPrefetching = false;
+var tagPrefetchForce = false, lastTagPrefetch = 0;
+var tagLocalOk = {}; /* 本機品名找得到的標籤（火鍋等），不用預載 */
+function saveTagCache() {
+idb("readwrite", function (st) { return st.put(tagCache, "tagres");}).catch(function () {});
+}
+function storeTagResult(q, items) {
+tagCache[q] = { items: (items || []).map(trimItem), t: Date.now()};
+rememberImgs(tagCache[q].items);
+saveTagCache();
+}
+function fetchTag(q, force) {
+if (tagFetching[q]) return tagFetching[q];
+tagFetching[q] = searchCached(q, force).then(function (j) {
+storeTagResult(q, j.items || []);
+return tagCache[q];
+}).then(function (entry) { delete tagFetching[q]; return entry;},
+function (e) { delete tagFetching[q]; throw e;});
+return tagFetching[q];
+}
+function prefetchHotTags(force) {
+if (!tagCacheLoaded || !hotTagList.length) return;
+if (!CAT && bcState === "loading") return; /* 等全商品載好再判斷哪些標籤本機查無 */
+if (tagPrefetching) { if (force) tagPrefetchForce = true; return;}
+/* 清掉已不在標籤列裡的舊標籤快取（換季標籤），不累積變大 */
+var pruned = false;
+Object.keys(tagCache).forEach(function (q) {
+if (hotTagList.indexOf(q) < 0 || PROMO_BY_TAG[q]) { delete tagCache[q]; pruned = true;}
+});
+if (pruned) saveTagCache();
+var queue = hotTagList.filter(function (q) {
+if (PROMO_BY_TAG[q]) return false; /* 促銷標籤走促銷清單預載 */
+if (!force && tagCache[q] && Date.now() - (tagCache[q].t || 0) <= CACHE_TTL) return false;
+/* 本機品名找得到的標籤（火鍋/餅乾…）點了本來就即時，不用預載；
+只預載本機查無的線上專屬分類（年菜預購/交換禮物/安心價） */
+if (CAT && localSearch(q).total > 0) { tagLocalOk[q] = 1; return false;}
+delete tagLocalOk[q];
+return true;
+});
+lastTagPrefetch = Date.now();
+if (!queue.length) return;
+tagPrefetching = true;
+var next = function () {
+var q = queue.shift();
+if (!q) {
+tagPrefetching = false;
+if (tagPrefetchForce) { tagPrefetchForce = false; prefetchHotTags(true);}
+return;
+}
+fetchTag(q, force).catch(function () {}).then(next);
+};
+setTimeout(next, force? 0: 600); /* 稍等一下，不跟全商品預載搶一開始的頻寬 */
+}
+function tagInit() {
+idb("readonly", function (st) { return st.get("tagres");})
+.then(function (d) {
+if (d) Object.keys(d).forEach(function (q) {
+if (!tagCache[q]) tagCache[q] = d[q]; /* 剛抓到的新結果不被舊快取蓋掉 */
+});
+})
+.catch(function () {})
+.then(function () { tagCacheLoaded = true; prefetchHotTags();});
 }
 var normName = function (n) {
 return String(n || "").toLowerCase().replace(/（\d+入）$/, "").replace(/[\s　·・\-_/()（）[\]]/g, "");
@@ -821,8 +910,15 @@ var reqSeq = 0; /* 只採用最後一次查詢的結果 */
 function card(it) {
 var bc = bcOf(it);
 var promo = PROMO[it.promo] ? it.promo : ""; /* 只接受已知促銷值，不把介面字串直接拼進 HTML */
+/* 有圖：包成按鈕，點圖全螢幕放大（所有列表共用這張卡，搜尋/常叫/冷藏/促銷/分類都一樣）；
+沒圖或圖片載入失敗：只顯示「商品圖片」佔位、按鈕停用，點了不放大。
+常叫拖曳把手是圖下方另一顆按鈕，不在這顆裡面，拖曳排序不受影響 */
 var img = it.img
-? '<img src="' + esc(it.img) + '" alt="" loading="lazy" decoding="async" onerror="this.outerHTML=\'<div class=noimg>商品圖片</div>\'">'
+? '<button type="button" class="plain imgbtn" data-a="img" data-id="' + esc(it.id) +
+'" aria-label="放大 ' + esc(it.name) + ' 商品圖"><img src="' + esc(it.img) +
+'" alt="" loading="lazy" decoding="async" draggable="false" ' +
+'onerror="var b=this.parentNode;this.outerHTML=\'<div class=noimg>商品圖片</div>\';' +
+'if(b){b.disabled=true;b.removeAttribute(\'data-a\');}"></button>'
 : '<div class="noimg" aria-hidden="true">商品圖片</div>';
 var fav = isFav(it.id);
 /* 常叫頁不用星星：右上角改「移除」小按鈕，按下移出常叫、安全量一併清除
@@ -946,18 +1042,25 @@ if (b) b.textContent = name? "☰ " + name: "☰ 分類";
 
 /* ---- 搜尋：資料預載好就本機即時比對，沒好先走線上查詢 ---- */
 var enrichTimer = null;
-/* 本機結果先顯示，背景再向線上補商品圖/原價（查過的圖會存起來，之後即時） */
-function scheduleEnrich(q, seq) {
+/* 本機結果先顯示，背景再向線上補商品圖/原價（查過的圖會存起來，之後即時）。
+本機查無時畫面先停在「搜尋中…」，等線上回來才判定：有商品就顯示，
+真的沒有才顯示找不到，不先誤報。點標籤/按搜尋不延遲（delay 0），
+打字才等 900ms 避免每個字都打遠端 */
+function scheduleEnrich(q, seq, delay) {
 clearTimeout(enrichTimer);
 if (eanOk(q) || /^\d+$/.test(q)) return;
 enrichTimer = setTimeout(function () {
 searchCached(q).then(function (j) {
-if (seq!== reqSeq || viewKind!== "search") return;
 var online = j.items || [];
 rememberImgs(online);
-if (!results.length && online.length) { /* 本機沒有、線上有的新商品 */
+if (hotTagList.indexOf(q) >= 0 && !PROMO_BY_TAG[q])
+storeTagResult(q, online); /* 順手存標籤快取，下次點即時 */
+if (seq!== reqSeq || viewKind!== "search") return;
+if (!results.length) { /* 本機沒有、線上專屬分類或新商品 */
 results = online;
-resultInfo = "共 " + results.length + " 項";
+resultInfo = results.length
+? "共 " + results.length + " 項"
+: "找不到「" + q + "」相關商品";
 render();
 return;
 }
@@ -972,10 +1075,38 @@ if (o.list && it.list!== o.list) { it.list = o.list; changed = true;}
 if (o.promo && it.promo!== o.promo) { it.promo = o.promo; changed = true;}
 });
 if (changed) refreshCards();
-}).catch(function () {});
-}, 900);
+}).catch(function (err) {
+/* 線上也讀不到且本機沒結果：明說讀取失敗，不誤報找不到 */
+if (seq === reqSeq && viewKind === "search" && !results.length) {
+resultInfo = "⚠ " + errText(err); render();
 }
-function doSearch(q) {
+});
+}, delay == null? 900: delay);
+}
+/* 標籤預載結果即時顯示：價格用本機全商品資料覆蓋成最新，促銷照促銷清單 */
+function showTagResults(q, entry) {
+results = (entry.items || []).map(function (it) {
+var o = { id: it.id, name: it.name, price: it.price,
+list: it.list != null? it.list: null, unit: it.unit || "",
+img: it.img || imgCache[it.id] || "",
+promo: promoMap[it.id] || it.promo || ""};
+var idx = CAT? CAT.byFull[it.id]: null;
+if (idx != null) o.price = CAT.rows[idx][2];
+return o;
+});
+resultInfo = results.length
+? "共 " + results.length + " 項"
+: "找不到「" + q + "」相關商品";
+render();
+}
+function refreshTagIfStale(q, seq, entry) {
+if (Date.now() - (entry.t || 0) <= CACHE_TTL) return;
+fetchTag(q, true).then(function (fresh) {
+if (seq === reqSeq && viewKind === "search" && viewKey === q)
+showTagResults(q, fresh);
+}).catch(function () {});
+}
+function doSearch(q, instantOnline) {
 q = String(q || "").trim();
 if (!q) return;
 lastQ = q; catPath = ""; catMore = false;
@@ -985,21 +1116,37 @@ setActiveTag(hotTagList.indexOf(q) < 0? ""
 : PROMO_BY_TAG[q]? "promo:" + PROMO_BY_TAG[q]: "q:" + q);
 var seq = ++reqSeq;
 rFilter = ""; showCount = SHOW_BATCH;
-if (CAT) { /* 本機即時搜尋，零等待 */
+var tagEntry = tagCache[q];
+if (CAT) { /* 本機即時搜尋，零等待，不等遠端回來才顯示 */
 var found = localSearch(q);
+if (!found.items.length && tagEntry && tagEntry.items) {
+/* 本機查無、標籤結果已預載（年菜預購等線上專屬分類）：即時顯示 */
+showTagResults(q, tagEntry);
+refreshTagIfStale(q, seq, tagEntry);
+return;
+}
 results = found.items;
 resultInfo = results.length
 ? "共 " + found.total + " 項" + (found.total > results.length? "（先列前 " + results.length + " 項，關鍵字打完整一點）": "") +
 (eanOk(q)? "（條碼 " + q + "）": "")
-: "找不到「" + q + "」相關商品";
+: (/^\d+$/.test(q)
+? "找不到「" + q + "」相關商品" /* 編號/條碼本機判定為準，不等線上 */
+: "搜尋中…"); /* 品名本機查無可能是線上專屬分類，等線上回來再判定 */
 render();
-scheduleEnrich(q, seq);
+scheduleEnrich(q, seq, instantOnline? 0: 900);
+return;
+}
+if (tagEntry && tagEntry.items) { /* 全商品還沒載好，標籤預載結果先即時顯示 */
+showTagResults(q, tagEntry);
+refreshTagIfStale(q, seq, tagEntry);
 return;
 }
 /* 預載未完成：先走介面查詢，資料到齊後自動改本機結果 */
 resultInfo = "搜尋中…"; results = []; render();
 var run = function (query) {
 return searchCached(query).then(function (j) {
+if (hotTagList.indexOf(q) >= 0 && !PROMO_BY_TAG[q] && query === q)
+storeTagResult(q, j.items || []); /* 順手存標籤快取，下次點即時 */
 if (seq!== reqSeq) return;
 results = j.items || [];
 rememberImgs(results);
@@ -1024,7 +1171,7 @@ job.catch(function (err) {
 if (seq === reqSeq &&!CAT) { resultInfo = "⚠ " + errText(err); render();}
 });
 }
-$("sf").onsubmit = function (e) { e.preventDefault(); doSearch($("q").value); $("q").blur();};
+$("sf").onsubmit = function (e) { e.preventDefault(); doSearch($("q").value, true); $("q").blur();};
 /* 打字即時搜尋（防抖 250ms；注音組字中不觸發） */
 var typeTimer = null, composing = false;
 $("q").addEventListener("compositionstart", function () { composing = true;});
@@ -1660,6 +1807,7 @@ if (activeTag) setActiveTag(activeTag);
 function showHotTags(tags) {
 lastHotTags = tags || [];
 renderTags();
+prefetchHotTags(); /* 標籤清單一到就背景預載線上專屬標籤的結果 */
 }
 function loadHotTags() {
 var c = null;
@@ -1684,8 +1832,27 @@ if (b.id === "deptBtn") { openCats(); return;}
 if (b.id === "favBtn") { browseFav(); return;}
 if (b.id === "coldBtn") { browseCold(); return;}
 if (b.dataset.promo) { browsePromo(b.dataset.promo); return;}
-if (b.dataset.q) { $("q").value = b.dataset.q; doSearch(b.dataset.q);}
+if (b.dataset.q) { $("q").value = b.dataset.q; doSearch(b.dataset.q, true);}
 });
+
+/* ---- 點商品圖放大（比照購物車）：全螢幕顯示、附品名，點任意處關閉 ----
+沒圖片的商品卡上沒有這顆按鈕（見 card），不會走到這裡；
+條碼點按放大維持原樣（下方 showBarcode 不動） */
+function showImage(id) {
+var it = results.find(function (x) { return x.id === id;});
+if (!it || !it.img) return;
+var div = document.createElement("button");
+div.type = "button";
+div.className = "bcbig imgbig plain";
+div.setAttribute("aria-label", "關閉圖片");
+div.innerHTML = '<span class="box"><span class="n">' + esc(it.name) + "</span>" +
+'<img src="' + esc(it.img) + '" alt="' + esc(it.name) + '" draggable="false">' +
+'</span><span class="c">點一下關閉</span>';
+var big = div.querySelector("img");
+if (big) big.onerror = function () { div.remove();};
+div.onclick = function () { div.remove();};
+document.body.appendChild(div);
+}
 
 /* ---- 點條碼放大（刷不到時放大再刷） ---- */
 function showBarcode(id) {
@@ -1716,6 +1883,7 @@ if (b.dataset.a === "favimport") { $("favFile").click(); return;}
 if (b.dataset.a === "qtydec") { stepFavQty(b.dataset.id, -1); return;}
 if (b.dataset.a === "qtyinc") { stepFavQty(b.dataset.id, 1); return;}
 if (b.dataset.a === "bc") { showBarcode(b.dataset.id); return;}
+if (b.dataset.a === "img") { showImage(b.dataset.id); return;}
 });
 $("main").addEventListener("input", function (e) {
 /* 安全量：只收數字，邊填邊存本機（不重畫清單，鍵盤與游標不跳）；
@@ -1744,11 +1912,18 @@ render();
 loadHotTags();
 catInit();
 promoInit();
+tagInit();
 /* 開著超過 6 小時，背景再檢查一次期別與促銷；
 標籤清單每 5 分鐘背景檢查一次，介面換標籤就跟著變（分類第一欄、常叫第二欄、冷藏第三欄，其餘照系統順序） */
 function bgCheck() {
 if (Date.now() - lastVerCheck > CACHE_TTL) { checkVer(); refreshPromos();}
 if (Date.now() - lastTagCheck > 5 * 60 * 1000) refreshTags();
+if (tagCacheLoaded && Date.now() - lastTagPrefetch > 10 * 60 * 1000 &&
+hotTagList.some(function (q) {
+return !PROMO_BY_TAG[q] && !tagLocalOk[q] &&
+(!tagCache[q] || Date.now() - (tagCache[q].t || 0) > CACHE_TTL);
+}))
+prefetchHotTags(); /* 線上專屬標籤快取過期/沒抓到，背景補抓覆蓋 */
 }
 setInterval(bgCheck, 10 * 60 * 1000);
 document.addEventListener("visibilitychange", function () {
