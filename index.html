@@ -241,11 +241,14 @@ dialog .btns button.primary{background:var(--brand);color:#fff;font-weight:700}
 "use strict";
 /* 萬家福行動商店購物車（獨立版）
    商品資料向原版資料介面抓取。加速（比照訂貨查價版）：開啟時背景預載
-   全商品資料（catall）＋買一送一／第二件五折清單＋熱門標籤結果
-   （年菜預購／交換禮物／安心價等線上專屬分類，品名裡沒有標籤字、
-   本機比對不到）存手機（IndexedDB，約 6-7MB，換檔覆蓋不累積），
-   開啟時背景逐一預載標籤結果，點標籤即時顯示、背景再更新；
-   搜尋打字即時本機比對、條碼反查、促銷標籤本機顯示，結果先 50 筆
+   全商品資料（catall）＋買一送一／第二件五折清單＋全部熱門／季節
+   標籤結果存手機（IndexedDB，約 6-7MB，換檔覆蓋不累積）。標籤按鈕
+   （泡麵／飲料／火鍋／餅乾／年菜預購等介面給的標籤）一律連動原站
+   同樣的遠端標籤／分類查詢出商品，不拿本機品名搜尋冒充（品名沒寫
+   「泡麵」的泡麵、沒寫「飲料」的飲料，照分類才出得來）；開啟時
+   背景循序預載全部標籤結果，點按鈕即時顯示、背景再更新，標籤列
+   照介面順序自動增減、新標籤自動納入預載。手動打字搜尋維持本機
+   即時比對品名、條碼反查、促銷標籤本機顯示，結果先 50 筆
    再顯示更多；本機查無先顯示「搜尋中」等線上結果回來才判定查無，
    不先閃「找不到」；每次開啟先問介面期別
    （catver）跟快取比對，換檔背景下載新資料不中斷使用，畫面顯示資料
@@ -255,6 +258,11 @@ dialog .btns button.primary{background:var(--brand);color:#fff;font-weight:700}
    舊的（不標示變價、不跳提示），總金額用新價格重算；新資料查無的商品
    直接移除。查無以線上價格介面（prices）的 available 為準，避免促銷
    清單裡不在全商品資料的商品被誤刪；介面讀取失敗時清單維持原樣不刪。
+   買一送一／第二件五折活動結束也整件移除、不留著照原價賣：清單商品
+   記住自己曾有促銷（promoHad，加入當下或之後核對到有促銷都記），
+   只有兩種促銷清單都成功抓到、或線上價格核對明確回促銷為空時才判定
+   移除；促銷資料抓取失敗／未載到／離線絕不移除。原本沒促銷的商品
+   不受影響，促銷互換（買一送一變第二件五折或反之）留著更新促銷。
    清單、訂購人、我買過存在客人自己手機的 localStorage。
    最後一步：按「截圖購物車列表」在本機產生清單圖片，直接叫出手機系統
    分享選單，只分享圖片、不附文字、不上傳。 */
@@ -464,9 +472,14 @@ function catUse(d, freshPeriod) {
   setDataMsg(readyMsg());
   reconcileListLocal(); /* 清單先用這份資料即時覆蓋品名／價格／條碼 */
   if (freshPeriod) reconcileListOnline(true); /* 剛下載到最新檔期，再線上核對一次 */
-  /* 資料剛到（或換檔更新完成）：正在搜尋的畫面改用本機即時結果 */
+  /* 資料剛到（或換檔更新完成）：正在打字搜尋的畫面改用本機即時結果；
+     正在看標籤按鈕的畫面用預載的遠端分類結果重畫（價格覆蓋最新），
+     絕不改走本機品名搜尋 */
   if (tab === "search" && viewKind === "search" && lastQ) doSearch(lastQ, true);
-  prefetchHotTags(); /* 本機查無的標籤（年菜預購等）背景預載結果 */
+  else if (tab === "search" && viewKind === "tag" && tagCache[viewKey])
+    showTagResults(viewKey, tagCache[viewKey]);
+  refreshHistView(); /* 正在看「我買過」就用新資料重畫，不留舊價 */
+  prefetchHotTags(); /* 全部標籤結果背景預載（循序抓，不一次打爆介面） */
   return true;
 }
 /* 每次開啟先問介面目前期別，跟手機快取比對：
@@ -511,30 +524,39 @@ function updPromoTags() {
     b.style.display = (!c || !c.items || c.items.length > 0) ? "" : "none";
   });
 }
-function applyPromoCache() {
+/* promoFresh=true 只代表「這一刻兩種促銷清單都剛向線上成功抓到」，
+   只有這時才可用促銷清單判定活動結束、移除清單商品；從手機快取載入
+   或任一種抓取失敗時 promoFresh=false，照舊更新顯示但絕不移除，
+   避免離線／抓取失敗／舊快取誤刪客人清單。判定只在剛抓到那一刻做，
+   同一份清單之後不再拿來刪後來才加入的商品（那由下次促銷更新或
+   線上價格核對判定）。 */
+function applyPromoCache(promoFresh) {
   promoMap = {};
   Object.keys(promoCache).forEach(function (type) {
     (promoCache[type].items || []).forEach(function (it) { promoMap[it.id] = type; });
   });
   promoKnown = !!(promoCache.bogo && promoCache.half);
   updPromoTags();
-  reconcileListLocal(); /* 清單促銷／圖片／價格跟著最新促銷清單直接覆蓋 */
+  reconcileListLocal(promoFresh === true); /* 清單促銷／圖片／價格跟著最新促銷清單直接覆蓋 */
+  refreshHistView(); /* 促銷更新完成：正在看「我買過」就重畫最新促銷／價格 */
 }
 var promoRefreshing = null, lastPromoTry = 0;
 function refreshPromos() {
   if (promoRefreshing) return promoRefreshing;
   lastPromoTry = Date.now();
+  var ok = {};
   promoRefreshing = Promise.all(["bogo", "half"].map(function (type) {
     return api({ action: "promo", type: type }).then(function (j) {
       promoCache[type] = { items: (j.items || []).map(trimItem), updated: j.updated || null, t: Date.now() };
       rememberImgs(promoCache[type].items);
-    }).catch(function () {});
+      ok[type] = true;
+    }).catch(function () { ok[type] = false; });
   })).then(function () {
     promoRefreshing = null;
-    applyPromoCache();
+    applyPromoCache(!!(ok.bogo && ok.half));
     idb("readwrite", function (st) { return st.put(promoCache, "promo"); }).catch(function () {});
     if (tab === "search" && viewKind === "promo") browsePromo(viewKey, true);
-    else if (tab === "search" && (viewKind === "search" || viewKind === "cat")) {
+    else if (tab === "search" && (viewKind === "search" || viewKind === "cat" || viewKind === "tag")) {
       results.forEach(function (it) { it.promo = promoMap[it.id] || ""; });
       refreshCards();
     }
@@ -551,11 +573,15 @@ function promoInit() {
     })
     .catch(function () { refreshPromos(); });
 }
-/* 熱門標籤結果預載：年菜預購／交換禮物／安心價是線上專屬分類，
-   商品品名裡沒有標籤字，本機全商品資料比對不到（實測 0 筆），
-   以前點了要等遠端搜尋回來才跳出來。比照促銷清單：開啟時背景
-   逐一抓每個標籤的結果存手機（IndexedDB），點標籤即時顯示，
-   超過 6 小時或換檔期才背景更新覆蓋，不擋畫面。 */
+/* 熱門／季節標籤連動原站分類：標籤按鈕的商品一律向遠端介面查
+   （與原站同一個 search 查詢，實測泡麵 96 項、飲料 94 項，與原站
+   一致），不再用標籤字搜本機品名——那樣泡麵只剩品名含「泡麵」的
+   21 項、飲料變成 291 項飲料袋，跟原站分類完全不同。比照促銷
+   清單：開啟時背景循序抓全部標籤（介面給的每個標籤，含泡麵／
+   飲料／火鍋／餅乾這類本機品名也找得到的）的結果存手機
+   （IndexedDB），點按鈕即時顯示；超過 6 小時或換檔期背景更新
+   覆蓋，不擋畫面。標籤列照介面順序自動增減（火鍋消失、春節
+   新增都自動跟著），新標籤出現就自動納入預載。 */
 var tagCache = {}; /* 標籤字 -> { items, t } */
 var tagCacheLoaded = false, tagFetching = {}, tagPrefetching = false;
 var tagPrefetchForce = false, lastTagPrefetch = 0;
@@ -568,20 +594,26 @@ function fetchTag(q, force) {
   if (tagFetching[q]) return tagFetching[q];
   tagFetching[q] = searchCached(q, force).then(function (j) {
     storeTagResult(q, j.items || []);
+    /* 背景預載／換檔更新抓到新結果時，正停在這個標籤畫面就直接換最新 */
+    if (tab === "search" && viewKind === "tag" && viewKey === q &&
+        !(document.activeElement && document.activeElement.id === "rfilter"))
+      showTagResults(q, tagCache[q]);
     return tagCache[q];
   }).then(function (entry) { delete tagFetching[q]; return entry; },
           function (e) { delete tagFetching[q]; throw e; });
   return tagFetching[q];
 }
 function prefetchHotTags(force) {
+  if (force) tagPrefetchForce = true; /* 換檔強制更新先記住，就緒後一定執行 */
   if (!tagCacheLoaded || !hotTagList.length) return;
-  if (!CAT && bcState === "loading") return; /* 等全商品載好再判斷哪些標籤本機查無 */
-  if (tagPrefetching) { if (force) tagPrefetchForce = true; return; }
+  if (!CAT && bcState === "loading") return; /* 先等全商品載好，不搶一開始的頻寬 */
+  if (tagPrefetching) return; /* 正在循序抓，強制旗標留著，抓完再跑一輪 */
+  var useForce = tagPrefetchForce;
+  tagPrefetchForce = false;
   var queue = hotTagList.filter(function (q) {
-    /* 本機品名找得到的標籤（火鍋／餅乾…）點了本來就即時，不用預載；
-       只預載本機查無的線上專屬分類（年菜預購／交換禮物／安心價） */
-    if (CAT && localSearch(q).total > 0) return false;
-    return force || !tagCache[q] || Date.now() - (tagCache[q].t || 0) > CACHE_TTL;
+    /* 全部標籤都預載：泡麵／飲料／火鍋／餅乾本機品名雖找得到，
+       但按鈕出的是遠端分類商品，必須預載遠端結果才即時又正確 */
+    return useForce || !tagCache[q] || Date.now() - (tagCache[q].t || 0) > CACHE_TTL;
   });
   lastTagPrefetch = Date.now();
   if (!queue.length) return;
@@ -593,9 +625,9 @@ function prefetchHotTags(force) {
       if (tagPrefetchForce) { tagPrefetchForce = false; prefetchHotTags(true); }
       return;
     }
-    fetchTag(q, force).catch(function () {}).then(next);
+    fetchTag(q, useForce).catch(function () {}).then(next);
   };
-  setTimeout(next, force ? 0 : 600); /* 稍等一下，不跟全商品預載搶一開始的頻寬 */
+  setTimeout(next, useForce ? 0 : 600); /* 稍等一下，不跟全商品預載搶一開始的頻寬 */
 }
 function tagInit() {
   idb("readonly", function (st) { return st.get("tagres"); })
@@ -695,13 +727,22 @@ function localSearch(q) {
    本機核對：用全商品資料＋促銷清單覆蓋品名／價格／促銷／圖片／條碼，
    本機找不到的先不刪（促銷商品有少數不在全商品資料裡）；
    線上核對：向價格介面查每一項，查無（available=false）直接移除，
-   介面讀取失敗就維持原樣，絕不因斷線誤刪客人的清單。 */
+   介面讀取失敗就維持原樣，絕不因斷線誤刪客人的清單。
+   活動結束移除：曾有買一送一／第二件五折的商品（promoHad 或目前
+   促銷欄位，舊清單沒 promoHad 也認得），確認活動沒了就整件移除。
+   本機判定只在 promoFresh（兩種促銷清單都剛成功抓到）時做；
+   線上判定只在價格介面成功回應且明確回 promo="" 時做（實測介面
+   回 bogo／half／""，欄位缺失不判定）。原本沒促銷的商品 promo=""
+   也留著；促銷互換仍在任一促銷清單裡，留著並更新成新促銷。 */
 function setF(it, k, v) {
   if (it[k] === v) return false;
   it[k] = v;
   return true;
 }
-function reconcileListLocal() {
+function hadPromo(it) {
+  return !!(it && (it.promoHad || it.promo === "bogo" || it.promo === "half"));
+}
+function reconcileListLocal(promoFresh) {
   if (!Object.keys(list).length) return;
   var promoItems = {};
   Object.keys(promoCache).forEach(function (type) {
@@ -709,8 +750,18 @@ function reconcileListLocal() {
   });
   var changed = false;
   Object.keys(list).forEach(function (id) {
-    var it = list[id], idx = CAT ? CAT.byFull[id] : null, p = promoItems[id], c = false;
-    if (idx == null && !p) return; /* 本機查不到，留給線上核對判定 */
+    var it = list[id];
+    if (!it) return;
+    var was = hadPromo(it), c = false;
+    if (was) c = setF(it, "promoHad", true) || c; /* 先記住曾有促銷，促銷欄位被覆蓋也不忘 */
+    if (promoFresh && was && !promoMap[id]) {
+      delete list[id]; changed = true; return; /* 活動結束：整件移除，不留著照原價賣 */
+    }
+    var idx = CAT ? CAT.byFull[id] : null, p = promoItems[id];
+    if (idx == null && !p) { /* 本機查不到，留給線上核對判定 */
+      if (c) { it.ts = Date.now(); changed = true; }
+      return;
+    }
     if (idx != null) {
       var fresh = rowItem(CAT.rows[idx], id);
       c = setF(it, "name", fresh.name) || c;
@@ -730,11 +781,12 @@ function reconcileListLocal() {
       if (p.url) c = setF(it, "url", p.url) || c;
     }
     if (promoKnown) c = setF(it, "promo", promoMap[id] || "") || c;
+    if (it.promo) c = setF(it, "promoHad", true) || c; /* 核對到有促銷就記住，之後活動結束才移除 */
     c = setF(it, "prev", null) || c;
     c = setF(it, "unavailable", false) || c;
     if (c) { it.ts = Date.now(); changed = true; }
   });
-  if (changed) { save(); if (tab === "list") render(); }
+  if (changed) { save(); if (tab === "list") render(); } /* save 重算總金額／件數並存檔 */
 }
 var lastListSync = 0, listSyncing = null;
 function reconcileListOnline(force) {
@@ -754,10 +806,19 @@ function reconcileListOnline(force) {
       if (!list[id]) return; /* 核對期間客人自己移除的，不復活 */
       var p = j.prices[id];
       if (!p || !p.available) { delete list[id]; changed = true; return; }
-      var it = list[id], c = false;
+      var it = list[id], c = false, was = hadPromo(it);
+      if (was) c = setF(it, "promoHad", true) || c;
+      if (p.promo === "bogo" || p.promo === "half") {
+        c = setF(it, "promo", p.promo) || c; /* 促銷互換也走這裡：留著更新成新促銷 */
+        c = setF(it, "promoHad", true) || c;
+      } else if (p.promo === "") {
+        if (was) { delete list[id]; changed = true; return; } /* 活動結束：整件移除 */
+        c = setF(it, "promo", "") || c; /* 原本就沒促銷：留著照常賣 */
+      } else if (p.promo != null) {
+        c = setF(it, "promo", p.promo) || c; /* 未知促銷值照舊覆蓋，不判定移除 */
+      } /* p.promo 缺失＝介面沒給促銷資訊，不判定、維持原樣 */
       if (p.name) c = setF(it, "name", p.name) || c;
       if (p.price != null) c = setF(it, "price", p.price) || c;
-      if (p.promo != null) c = setF(it, "promo", p.promo) || c;
       c = setF(it, "prev", null) || c;
       c = setF(it, "unavailable", false) || c;
       if (c) { it.ts = Date.now(); changed = true; }
@@ -794,10 +855,15 @@ function syncListPrices(items) {
   var changed = false;
   items.forEach(function (it) {
     if (list[it.id]) {
-      list[it.id].promo = promoKnown ? (promoMap[it.id] || "") : (it.promo || list[it.id].promo || "");
+      var entry = list[it.id];
+      if (hadPromo(entry) || it.promo) entry.promoHad = true; /* 先記住曾有促銷再覆蓋欄位 */
+      entry.promo = promoKnown ? (promoMap[it.id] || "") : (it.promo || entry.promo || "");
+      if (entry.promo) entry.promoHad = true;
+      /* 這裡不移除：搜尋結果同步不是活動判定時機（促銷清單可能是快取），
+         promoHad 留著，等促銷清單更新成功或線上價格核對再判定移除 */
       var bc = bcOf(it);
-      if (bc && !list[it.id].bc) list[it.id].bc = bc;
-      updateFromFresh(list[it.id], it.price);
+      if (bc && !entry.bc) entry.bc = bc;
+      updateFromFresh(entry, it.price);
       changed = true;
     }
   });
@@ -819,16 +885,58 @@ function histAdd(it) {
       .slice(0, keys.length - 300).forEach(function (k) { delete h[k]; });
   store.set("hist", h);
 }
+/* 「我買過」顯示最新價：每次顯示先用全商品最新資料（＋促銷清單）
+   覆蓋品名／價格／單位／條碼／促銷並回寫紀錄，不再顯示當初存的舊價；
+   購買次數排序、手動刪除照舊。全商品查不到的（下架或促銷專屬商品）
+   紀錄保留不刪：促銷清單有就用促銷價，兩邊都沒有才維持上次價格。
+   從這裡再加入清單，帶入的就是這份最新價。 */
 function histItems() {
   var h = store.get("hist", {});
-  return Object.values(h)
+  var promoItems = {};
+  Object.keys(promoCache).forEach(function (type) {
+    (promoCache[type].items || []).forEach(function (it) { promoItems[it.id] = it; });
+  });
+  var changed = false;
+  var items = Object.values(h)
     .filter(function (o) { return o.img; })
     .sort(function (a, b) { return (b.n - a.n) || (b.t - a.t); })
     .map(function (o) {
+      var idx = CAT ? CAT.byFull[o.id] : null, p = promoItems[o.id];
+      if (idx != null) {
+        var fresh = rowItem(CAT.rows[idx], o.id);
+        changed = setF(o, "name", fresh.name) || changed;
+        changed = setF(o, "price", fresh.price) || changed;
+        changed = setF(o, "unit", fresh.unit) || changed;
+        changed = setF(o, "bc", eanOk(CAT.rows[idx][0]) ? CAT.rows[idx][0] : "") || changed;
+      } else if (p) {
+        if (p.name) changed = setF(o, "name", p.name) || changed;
+        if (p.price != null) changed = setF(o, "price", p.price) || changed;
+        if (p.unit) changed = setF(o, "unit", p.unit) || changed;
+        if (p.bc && eanOk(p.bc)) changed = setF(o, "bc", p.bc) || changed;
+      }
+      if (p) {
+        if (p.list != null) changed = setF(o, "list", p.list) || changed;
+        if (p.brand) changed = setF(o, "brand", p.brand) || changed;
+        if (p.url) changed = setF(o, "url", p.url) || changed;
+      }
+      if (promoKnown) changed = setF(o, "promo", promoMap[o.id] || "") || changed;
       return { id: o.id, name: o.name, brand: o.brand || "", price: o.price,
         list: o.list != null ? o.list : null, unit: o.unit, img: o.img,
-        url: o.url, promo: promoKnown ? (promoMap[o.id] || "") : (o.promo || ""), bc: o.bc || "" };
+        url: o.url, promo: o.promo || "", bc: o.bc || "" };
     });
+  if (changed) store.set("hist", h); /* 回寫最新快照，次數 n／時間 t 不動 */
+  return items;
+}
+/* 資料更新完成（全商品載好／換檔／促銷更新）時，若正停在「我買過」
+   畫面就自動重畫成最新價；切去清單分頁時先更新背後資料，切回來也是新的。
+   只換卡片區，不整頁重畫，篩選框打字不失焦。 */
+function refreshHistView() {
+  if (!histView) return;
+  results = histItems();
+  resultInfo = results.length
+    ? "您買過的商品共 " + results.length + " 項（買越多次排越前面）"
+    : "還沒有購買紀錄，加入清單的商品會自動記在這裡";
+  if (tab === "search") refreshCards();
 }
 function histDel(id) {
   var h = store.get("hist", {});
@@ -843,12 +951,16 @@ function histDel(id) {
 /* ---- 清單操作 ---- */
 function addItem(it, qty) {
   qty = Math.max(1, Math.min(99, qty | 0 || 1));
-  if (list[it.id]) list[it.id].qty = Math.min(99, list[it.id].qty + qty);
-  else list[it.id] = {
+  if (list[it.id]) {
+    list[it.id].qty = Math.min(99, list[it.id].qty + qty);
+    if (it.promo) { list[it.id].promo = it.promo; list[it.id].promoHad = true; }
+  } else list[it.id] = {
     id: it.id, name: it.name, brand: it.brand || "", img: it.img || "",
     unit: it.unit || "", url: it.url || "", price: it.price,
     list: it.list != null ? it.list : null, prev: null, qty: qty,
-    ts: Date.now(), noSub: !!pendingNoSub[it.id], promo: it.promo || "", bc: bcOf(it)
+    ts: Date.now(), noSub: !!pendingNoSub[it.id], promo: it.promo || "",
+    promoHad: !!it.promo, /* 加入當下有促銷就記住，之後活動結束整件移除 */
+    bc: bcOf(it)
   };
   histAdd(it);
   save(); toast("已加入清單");
@@ -1057,9 +1169,41 @@ function showTagResults(q, entry) {
 function refreshTagIfStale(q, seq, entry) {
   if (Date.now() - (entry.t || 0) <= CACHE_TTL) return;
   fetchTag(q, true).then(function (fresh) {
-    if (seq === reqSeq && viewKind === "search" && viewKey === q)
+    if (seq === reqSeq && (viewKind === "tag" || viewKind === "search") && viewKey === q)
       showTagResults(q, fresh);
-  }).catch(function () {});
+  }).catch(function () {}); /* 背景更新失敗先留著已顯示的預載結果，不誤報查無 */
+}
+/* ---- 熱門／季節標籤按鈕：連動原站分類，只走遠端查詢 ----
+   有預載結果即時顯示（超過 6 小時背景更新覆蓋）；還沒預載到顯示
+   「搜尋中…」即時遠端查，查無才顯示找不到，失敗顯示警告，
+   絕不退回本機品名搜尋結果冒充分類商品。 */
+function browseTag(q) {
+  q = String(q || "").trim();
+  if (!q) return;
+  lastQ = q; histView = false; catPath = ""; catMore = false;
+  viewKind = "tag"; viewKey = q;
+  deptLabel("");
+  setTab("search");
+  setActiveTag("q:" + q);
+  var seq = ++reqSeq;
+  rFilter = ""; showCount = SHOW_BATCH;
+  window.scrollTo(0, 0);
+  var entry = tagCache[q];
+  if (entry && entry.items) { /* 預載結果即時顯示 */
+    showTagResults(q, entry);
+    refreshTagIfStale(q, seq, entry);
+    return;
+  }
+  resultInfo = "搜尋中…"; results = []; render();
+  fetchTag(q).then(function (fresh) {
+    if (seq === reqSeq && viewKind === "tag" && viewKey === q)
+      showTagResults(q, fresh);
+  }).catch(function (err) {
+    /* 遠端讀不到就明說失敗，不假裝查無、也不退回本機品名結果 */
+    if (seq === reqSeq && viewKind === "tag" && viewKey === q) {
+      results = []; resultInfo = "⚠ " + errText(err); render();
+    }
+  });
 }
 function doSearch(q, instantOnline) {
   q = String(q || "").trim();
@@ -1140,7 +1284,7 @@ $("q").addEventListener("input", function () {
   clearTimeout(typeTimer);
   var q = $("q").value.trim();
   if (!q) {
-    if (viewKind === "search") {
+    if (viewKind === "search" || viewKind === "tag") {
       viewKind = ""; viewKey = ""; lastQ = ""; results = []; resultInfo = "";
       setActiveTag(""); render();
     }
@@ -1322,7 +1466,7 @@ $("tags").addEventListener("click", function (e) {
   if (b.id === "deptBtn") { openCats(); return; }
   if (b.dataset.cat) { browseHist(); return; }
   if (b.dataset.promo) { browsePromo(b.dataset.promo); return; }
-  if (b.dataset.q) { $("q").value = b.dataset.q; doSearch(b.dataset.q, true); }
+  if (b.dataset.q) { $("q").value = b.dataset.q; browseTag(b.dataset.q); }
 });
 
 /* ---- 手動更新清單價格：同自動核對，直接覆蓋、查無直接移除 ---- */
