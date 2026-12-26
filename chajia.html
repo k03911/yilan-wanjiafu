@@ -382,10 +382,13 @@ border-radius:12px;padding:14px}
 只靠較小的內距/行距保持緊湊（安全量不占一行、條碼上移），
 條碼寬高不縮、仍左緣對齊品名欄向右到卡片邊緣；其他列表卡片維持原大小。
 搜尋結果每件商品直接顯示條碼圖片（向右加寬、高度不變），方便刷碼查價。
-加速：開啟時背景預載全商品資料（catall）、促銷清單與熱門標籤結果
-（年菜預購/交換禮物/安心價等線上專屬分類，品名裡沒有標籤字、
-本機比對不到）存手機（IndexedDB，換檔覆蓋不累積），
-開啟時背景逐一預載標籤結果，點標籤即時顯示、背景再更新；
+加速：開啟時背景預載全商品資料（catall）、促銷清單與全部熱門/季節
+標籤的遠端分類結果存手機（IndexedDB，換檔覆蓋不累積），
+開啟時背景逐一預載全部標籤結果，點標籤即時顯示、背景再更新；
+標籤按鈕一律走遠端標籤/分類查詢（跟原站同一批商品），不用標籤字
+搜本機品名（那樣泡麵只剩 21 項、飲料變 291 項，跟原站不同）；
+標籤列照介面順序自動增減，季節標籤換掉/新增都自動跟著、新標籤
+自動納入背景預載。手動打字搜尋維持本機搜品名，不改；
 搜尋/條碼反查/掃描/促銷都本機即時比對，本機查無先顯示「搜尋中…」
 等線上結果回來才判定查無，不先閃「找不到」；每次開啟先問 catver 期別，
 換檔就背景下載更新（先用舊快取搜尋不中斷），超過 6 小時也背景檢查。
@@ -614,10 +617,11 @@ bcSettled();
 setDataMsg(readyMsg());
 /* 資料剛到（或換檔更新完成）：搜尋/冷藏/常叫畫面改用本機結果，分類/促銷畫面只補條碼 */
 if (viewKind === "search" && lastQ) doSearch(lastQ, true);
+else if (viewKind === "tag" && tagCache[viewKey]) showTagResults(viewKey, tagCache[viewKey]);
 else if (viewKind === "cold") showCold(true);
 else if (viewKind === "fav") showFav(true);
 else refreshCards();
-prefetchHotTags(); /* 本機查無的標籤（年菜預購等）背景預載結果 */
+prefetchHotTags(); /* 全部熱門/季節標籤結果背景預載（循序抓，不一次打爆介面） */
 return true;
 }
 /* 每次開啟先問介面目前期別，跟手機快取比對：
@@ -683,7 +687,10 @@ renderTags(); /* 促銷有無商品確定後，標籤列跟著增減 */
 idb("readwrite", function (st) { return st.put(promoCache, "promo");}).catch(function () {});
 if (viewKind === "promo") browsePromo(viewKey, true);
 else if (viewKind === "fav") showFav(true);
-else refreshCards();
+else {
+results.forEach(function (it) { it.promo = promoMap[it.id] || "";});
+refreshCards();
+}
 });
 return promoRefreshing;
 }
@@ -697,17 +704,21 @@ if (!t || Date.now() - t > CACHE_TTL) refreshPromos();
 })
 .catch(function () { refreshPromos();});
 }
-/* 熱門標籤結果預載：年菜預購/交換禮物/安心價是線上專屬分類，
-商品品名裡沒有標籤字，本機全商品資料比對不到（實測 0 筆），
-以前點了先閃「找不到」、要等遠端搜尋回來才跳出來。比照促銷清單：
-開啟時背景逐一抓每個這類標籤的結果存手機（IndexedDB），點標籤即時顯示，
-超過 6 小時或換檔期才背景更新覆蓋，不擋畫面；
-標籤清單換了就清掉不在清單裡的舊標籤快取，覆蓋更新、不累積變大。
-促銷標籤（買一送一/第二件五折）有自己的促銷清單預載，不在這裡重複抓 */
+/* 熱門/季節標籤連動原站分類：標籤按鈕的商品一律向遠端介面查
+（與原站同一個 search 查詢，實測泡麵 96 項、飲料 94 項、餅乾 94 項、
+火鍋 24 項、聖誕 6 項，與原站一致），不再用標籤字搜本機品名——
+那樣泡麵只剩品名含「泡麵」的 21 項、飲料變成 291 項、聖誕 715 項，
+跟原站分類完全不同。比照促銷清單：開啟時背景循序抓全部標籤
+（介面給的每個標籤，含泡麵/飲料/火鍋/餅乾/聖誕這類本機品名也
+找得到的）的結果存手機（IndexedDB），點按鈕即時顯示；超過 6 小時
+或換檔期背景更新覆蓋，不擋畫面。標籤列照介面順序自動增減
+（火鍋消失、巧克力等新季節標籤出現都自動跟著），新標籤出現就
+自動納入預載；標籤清單換了就清掉不在清單裡的舊標籤快取，
+覆蓋更新、不累積變大。促銷標籤（買一送一/第二件五折）有自己的
+促銷清單預載，不在這裡重複抓 */
 var tagCache = {}; /* 標籤字 -> { items, t } */
 var tagCacheLoaded = false, tagFetching = {}, tagPrefetching = false;
-var tagPrefetchForce = false, lastTagPrefetch = 0;
-var tagLocalOk = {}; /* 本機品名找得到的標籤（火鍋等），不用預載 */
+var tagPrefetchForce = false, tagPrefetchAgain = false, lastTagPrefetch = 0;
 function saveTagCache() {
 idb("readwrite", function (st) { return st.put(tagCache, "tagres");}).catch(function () {});
 }
@@ -720,29 +731,34 @@ function fetchTag(q, force) {
 if (tagFetching[q]) return tagFetching[q];
 tagFetching[q] = searchCached(q, force).then(function (j) {
 storeTagResult(q, j.items || []);
+/* 背景預載/換檔更新抓到新結果時，正停在這個標籤畫面就直接換最新 */
+if (viewKind === "tag" && viewKey === q &&
+!(document.activeElement && document.activeElement.id === "rfilter"))
+showTagResults(q, tagCache[q]);
 return tagCache[q];
 }).then(function (entry) { delete tagFetching[q]; return entry;},
 function (e) { delete tagFetching[q]; throw e;});
 return tagFetching[q];
 }
 function prefetchHotTags(force) {
+if (force) tagPrefetchForce = true; /* 換檔強制更新先記住，就緒後一定執行 */
 if (!tagCacheLoaded || !hotTagList.length) return;
-if (!CAT && bcState === "loading") return; /* 等全商品載好再判斷哪些標籤本機查無 */
-if (tagPrefetching) { if (force) tagPrefetchForce = true; return;}
-/* 清掉已不在標籤列裡的舊標籤快取（換季標籤），不累積變大 */
+if (!CAT && bcState === "loading") return; /* 先等全商品載好，不搶一開始的頻寬 */
+if (tagPrefetching) { tagPrefetchAgain = true; return;} /* 正在循序抓，新標籤/強制旗標留著，抓完再跑一輪 */
+/* 清掉已不在標籤列裡的舊標籤快取（換季標籤），不累積變大；
+標籤清單還沒抓到（只剩固定欄）時不清，避免誤刪預載結果 */
 var pruned = false;
-Object.keys(tagCache).forEach(function (q) {
+if (lastHotTags.length) Object.keys(tagCache).forEach(function (q) {
 if (hotTagList.indexOf(q) < 0 || PROMO_BY_TAG[q]) { delete tagCache[q]; pruned = true;}
 });
 if (pruned) saveTagCache();
+var useForce = tagPrefetchForce;
+tagPrefetchForce = false; tagPrefetchAgain = false;
 var queue = hotTagList.filter(function (q) {
 if (PROMO_BY_TAG[q]) return false; /* 促銷標籤走促銷清單預載 */
-if (!force && tagCache[q] && Date.now() - (tagCache[q].t || 0) <= CACHE_TTL) return false;
-/* 本機品名找得到的標籤（火鍋/餅乾…）點了本來就即時，不用預載；
-只預載本機查無的線上專屬分類（年菜預購/交換禮物/安心價） */
-if (CAT && localSearch(q).total > 0) { tagLocalOk[q] = 1; return false;}
-delete tagLocalOk[q];
-return true;
+/* 全部標籤都預載：泡麵/飲料/火鍋/餅乾/聖誕本機品名雖找得到，
+但按鈕出的是遠端分類商品，必須預載遠端結果才即時又正確 */
+return useForce || !tagCache[q] || Date.now() - (tagCache[q].t || 0) > CACHE_TTL;
 });
 lastTagPrefetch = Date.now();
 if (!queue.length) return;
@@ -751,12 +767,12 @@ var next = function () {
 var q = queue.shift();
 if (!q) {
 tagPrefetching = false;
-if (tagPrefetchForce) { tagPrefetchForce = false; prefetchHotTags(true);}
+if (tagPrefetchForce || tagPrefetchAgain) prefetchHotTags(tagPrefetchForce);
 return;
 }
-fetchTag(q, force).catch(function () {}).then(next);
+fetchTag(q, useForce).catch(function () {}).then(next);
 };
-setTimeout(next, force? 0: 600); /* 稍等一下，不跟全商品預載搶一開始的頻寬 */
+setTimeout(next, useForce? 0: 600); /* 稍等一下，不跟全商品預載搶一開始的頻寬 */
 }
 function tagInit() {
 idb("readonly", function (st) { return st.get("tagres");})
@@ -1102,9 +1118,42 @@ render();
 function refreshTagIfStale(q, seq, entry) {
 if (Date.now() - (entry.t || 0) <= CACHE_TTL) return;
 fetchTag(q, true).then(function (fresh) {
-if (seq === reqSeq && viewKind === "search" && viewKey === q)
+if (seq === reqSeq && (viewKind === "tag" || viewKind === "search") && viewKey === q)
 showTagResults(q, fresh);
-}).catch(function () {});
+}).catch(function () {}); /* 背景更新失敗先留著已顯示的預載結果，不誤報查無 */
+}
+/* ---- 熱門/季節標籤按鈕：連動原站分類，只走遠端查詢 ----
+有預載結果即時顯示（超過 6 小時背景更新覆蓋）；還沒預載到顯示
+「搜尋中…」即時遠端查，不先閃「找不到」，查無才顯示找不到，
+失敗顯示警告，絕不退回本機品名搜尋結果冒充分類商品。
+手動打字搜尋仍走 doSearch 本機搜品名，不受影響 */
+function browseTag(q) {
+q = String(q || "").trim();
+if (!q) return;
+clearTimeout(enrichTimer);
+lastQ = q; catPath = ""; catMore = false;
+viewKind = "tag"; viewKey = q;
+deptLabel("");
+setActiveTag("q:" + q);
+var seq = ++reqSeq;
+rFilter = ""; showCount = SHOW_BATCH;
+window.scrollTo(0, 0);
+var entry = tagCache[q];
+if (entry && entry.items) { /* 預載結果即時顯示 */
+showTagResults(q, entry);
+refreshTagIfStale(q, seq, entry);
+return;
+}
+resultInfo = "搜尋中…"; results = []; render();
+fetchTag(q).then(function (fresh) {
+if (seq === reqSeq && viewKind === "tag" && viewKey === q)
+showTagResults(q, fresh);
+}).catch(function (err) {
+/* 遠端讀不到就明說失敗，不假裝查無、也不退回本機品名結果 */
+if (seq === reqSeq && viewKind === "tag" && viewKey === q) {
+results = []; resultInfo = "⚠ " + errText(err); render();
+}
+});
 }
 function doSearch(q, instantOnline) {
 q = String(q || "").trim();
@@ -1184,7 +1233,7 @@ if (composing) return;
 clearTimeout(typeTimer);
 var q = $("q").value.trim();
 if (!q) {
-if (viewKind === "search") {
+if (viewKind === "search" || viewKind === "tag") {
 viewKind = ""; viewKey = ""; lastQ = ""; results = []; resultInfo = "";
 setActiveTag(""); render();
 }
@@ -1807,7 +1856,7 @@ if (activeTag) setActiveTag(activeTag);
 function showHotTags(tags) {
 lastHotTags = tags || [];
 renderTags();
-prefetchHotTags(); /* 標籤清單一到就背景預載線上專屬標籤的結果 */
+prefetchHotTags(); /* 標籤清單一到就背景預載全部標籤的結果，新標籤自動納入 */
 }
 function loadHotTags() {
 var c = null;
@@ -1832,7 +1881,7 @@ if (b.id === "deptBtn") { openCats(); return;}
 if (b.id === "favBtn") { browseFav(); return;}
 if (b.id === "coldBtn") { browseCold(); return;}
 if (b.dataset.promo) { browsePromo(b.dataset.promo); return;}
-if (b.dataset.q) { $("q").value = b.dataset.q; doSearch(b.dataset.q, true);}
+if (b.dataset.q) { $("q").value = b.dataset.q; browseTag(b.dataset.q);}
 });
 
 /* ---- 點商品圖放大（比照購物車）：全螢幕顯示、附品名，點任意處關閉 ----
@@ -1920,10 +1969,10 @@ if (Date.now() - lastVerCheck > CACHE_TTL) { checkVer(); refreshPromos();}
 if (Date.now() - lastTagCheck > 5 * 60 * 1000) refreshTags();
 if (tagCacheLoaded && Date.now() - lastTagPrefetch > 10 * 60 * 1000 &&
 hotTagList.some(function (q) {
-return !PROMO_BY_TAG[q] && !tagLocalOk[q] &&
+return !PROMO_BY_TAG[q] &&
 (!tagCache[q] || Date.now() - (tagCache[q].t || 0) > CACHE_TTL);
 }))
-prefetchHotTags(); /* 線上專屬標籤快取過期/沒抓到，背景補抓覆蓋 */
+prefetchHotTags(); /* 標籤快取過期/沒抓到（含新出現的標籤），背景補抓覆蓋 */
 }
 setInterval(bgCheck, 10 * 60 * 1000);
 document.addEventListener("visibilitychange", function () {
