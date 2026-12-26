@@ -388,7 +388,11 @@ border-radius:12px;padding:14px}
 標籤按鈕一律走遠端標籤/分類查詢（跟原站同一批商品），不用標籤字
 搜本機品名（那樣泡麵只剩 21 項、飲料變 291 項，跟原站不同）；
 標籤列照介面順序自動增減，季節標籤換掉/新增都自動跟著、新標籤
-自動納入背景預載。手動打字搜尋維持本機搜品名，不改；
+自動納入背景預載。手動打字搜尋本機搜品名：同義詞互換
+（豆漿↔豆奶、米漿↔米奶、古早味↔古早傳統）、打的字依序
+出現在品名裡就算找到，中間隔字也可以（機無／義美豆／福樂奶／
+統一奶／義美米），% 是萬用字元（機%無、泉%仙草），結果內搜尋
+（含冷藏裡找）同一套比對、連續對上的排前面；
 搜尋/條碼反查/掃描/促銷都本機即時比對，本機查無先顯示「搜尋中…」
 等線上結果回來才判定查無，不先閃「找不到」；每次開啟先問 catver 期別，
 換檔就背景下載更新（先用舊快取搜尋不中斷），超過 6 小時也背景檢查。
@@ -822,6 +826,121 @@ return { id: fullId, name: name, price: r[2], list: null,
 unit: r[5] || (r[3] > 1? String(r[3]): ""),
 img: imgCache[fullId] || "", bc: r[0], promo: promoMap[fullId] || ""};
 }
+/* 手動搜尋品名比對（全站搜尋與結果內搜尋共用，冷藏裡找也一樣）：
+同義詞整組互換：豆漿↔豆奶、米漿↔米奶、古早味↔古早傳統
+（打「義美古早味豆漿」對得上「義美古早傳統豆奶1000ml」）；
+打的字只要依序出現在品名裡就算找到，中間隔多少字都可以，
+不要求開頭兩字連續（打「機無」對得上「LP33機能優酪乳無加糖」，
+打「義美豆」「福樂奶」「統一奶」「義美米」也一樣）。
+%（含全形％）是萬用字元，代表中間任意字，可放開頭/中間/結尾，
+打「機%無」「泉%仙草」跟不打 % 的依序比對結果相同；品名本身
+含 ％（如 58％、100％）的商品，打「58%」用 % 當萬用字元一樣
+找得到含 58 的品名，不會被 % 卡住。
+先前的不連續比對保留不拿掉（查詢開頭兩字連續、其餘字與同義詞組
+品名裡都有即可，不限順序，如「義美無加糖豆漿」對得上
+「義美古早傳統豆奶(無加糖)400ML」），新舊任一對上就算找到，
+先前查詢的件數不減少。有打空格時每個詞整組比對也保留。
+排序：原字連續 > 同義詞換字後連續 > 隔字對上（間隔越小越前）
+> 編號/條碼；結果內搜尋（含冷藏）連續的排前面、隔字的排後面，
+其餘維持原列表順序 */
+var SYNONYMS = [["豆漿", "豆奶"], ["米漿", "米奶"], ["古早味", "古早傳統"]];
+function queryUnits(q) {
+var wild = /[%％]/.test(String(q || ""));
+var toks = String(q || "").replace(/[%％]/g, "").trim().toLowerCase().split(/[\s　]+/).filter(Boolean);
+var norm = toks.join("");
+var multi = toks.length > 1;
+var units = [], seqUnits = [];
+toks.forEach(function (tok, ti) {
+var placeholders = [], rest = tok;
+SYNONYMS.forEach(function (pair) {
+pair.forEach(function (phrase) {
+var i;
+while ((i = rest.indexOf(phrase)) >= 0) {
+placeholders.push(pair);
+rest = rest.slice(0, i) + "\u0001" + (placeholders.length - 1) + "\u0001" +
+rest.slice(i + phrase.length);
+}
+});
+});
+rest.split(/\u0001(\d+)\u0001/).forEach(function (part, pi) {
+if (pi % 2 === 1) {
+units.push(placeholders[Number(part)]);
+seqUnits.push(placeholders[Number(part)]);
+return;
+}
+if (!part) return;
+/* 依序比對用的單位：每個字（英數字串整組）照打字順序排 */
+(part.match(/[a-z0-9]+|./g) || []).forEach(function (t) { seqUnits.push([t]);});
+if (multi) { units.push([part]); return;}
+var seg = part;
+if (ti === 0 && pi === 0 && seg.length >= 2) {
+units.push([seg.slice(0, 2)]); /* 開頭兩字連續（品牌），避免散字亂配 */
+seg = seg.slice(2);
+}
+(seg.match(/[a-z0-9]+|./g) || []).forEach(function (t) { units.push([t]);});
+});
+});
+/* 同義詞換字後的連續寫法（義美豆漿 -> 義美豆奶），排序優先於不連續命中 */
+var variants = [norm];
+SYNONYMS.forEach(function (pair) {
+var next = [];
+variants.forEach(function (v) {
+next.push(v);
+pair.forEach(function (phrase) {
+if (v.indexOf(phrase) >= 0)
+next.push(v.split(phrase).join(pair[0] === phrase? pair[1]: pair[0]));
+});
+});
+variants = next.filter(function (v, i) { return next.indexOf(v) === i;}).slice(0, 8);
+});
+return { norm: norm, units: units, seqUnits: seqUnits, variants: variants, wild: wild};
+}
+/* name 須為小寫、去空白；回傳排序分數，-1 表示不命中 */
+function nameScore(name, qu) {
+if (!qu.norm) return qu.wild? 0: -1; /* 只打 %：萬用字元對上全部 */
+var pos = name.indexOf(qu.norm);
+if (pos >= 0) return pos;
+var best = -1;
+qu.variants.forEach(function (v) {
+if (v === qu.norm) return;
+var p = name.indexOf(v);
+if (p >= 0 && (best < 0 || p < best)) best = p;
+});
+if (best >= 0) return 1000 + best;
+/* 依序隔字對上：每個單位依序找，取最早結束的位置（留最多空間給後面的字），
+間隔總字數越小排越前 */
+var seq = qu.seqUnits;
+if (seq.length >= 2) {
+var at = 0, start = -1, gap = 0, okSeq = true;
+for (var s = 0; s < seq.length; s++) {
+var bestEnd = -1, bestAt = -1;
+for (var a = 0; a < seq[s].length; a++) {
+var p2 = name.indexOf(seq[s][a], at);
+if (p2 >= 0 && (bestEnd < 0 || p2 + seq[s][a].length < bestEnd)) {
+bestEnd = p2 + seq[s][a].length; bestAt = p2;
+}
+}
+if (bestAt < 0) { okSeq = false; break;}
+if (start < 0) start = bestAt;
+else gap += bestAt - at; /* 這個單位跟上一個單位中間隔的字數 */
+at = bestEnd;
+}
+if (okSeq) return 2000 + Math.min(gap, 49) + start / 1000;
+}
+/* 先前的不連續比對保留：開頭兩字連續、其餘字品名裡都有即可（不限順序），
+排在依序隔字對上的後面，先前查得到的都不會不見 */
+var units = qu.units;
+if (units.length < 2 &&!(units.length === 1 && units[0].length > 1)) return -1;
+for (var i = 0; i < units.length; i++) {
+var ok = false;
+for (var j = 0; j < units[i].length; j++)
+if (name.indexOf(units[i][j]) >= 0) { ok = true; break;}
+if (!ok) return -1;
+}
+var first = name.indexOf(units[0][0]);
+if (first < 0 && units[0].length > 1) first = name.indexOf(units[0][1]);
+return 2050 + (first < 0? 0: first) / 1000;
+}
 /* 本機即時搜尋：品名/編號/條碼比對 8 萬多筆，零等待 */
 function localSearch(q) {
 if (!CAT) return null;
@@ -836,10 +955,9 @@ if (j!== i && r[4] === base) out.push(rowItem(r, CAT.fullIds[j]));
 });
 return { items: out, total: out.length};
 }
-var lower = query.toLowerCase();
-var norm = lower.replace(/[\s　]/g, "");
-var toks = lower.split(/[\s　]+/).filter(Boolean);
-var digits = /^\d+$/.test(norm);
+var qu = queryUnits(query);
+var norm = qu.norm;
+var digits = /^\d+$/.test(norm) &&!qu.wild; /* 打 % 是品名萬用字元搜尋，不走編號/條碼 */
 var scored = [];
 for (var k = 0; k < rows.length; k++) {
 var name = CAT.names[k], id = CAT.fullIds[k], bc = rows[k][0], score;
@@ -849,14 +967,11 @@ else if (bc.indexOf(norm) === 0) score = 1;
 else if (id.indexOf(norm) >= 0 || bc.indexOf(norm) >= 0) score = 2;
 else continue;
 } else {
-var pos = name.indexOf(norm);
-if (pos < 0) {
-var okAll = toks.length > 1 && toks.every(function (t) { return name.indexOf(t) >= 0;});
-if (okAll) pos = name.indexOf(toks[0]) + 50;
-else if (id.indexOf(norm) >= 0 || bc.indexOf(norm) >= 0) pos = 999;
+score = nameScore(name, qu);
+if (score < 0) {
+if (!qu.wild && norm && (id.indexOf(norm) >= 0 || bc.indexOf(norm) >= 0)) score = 3000;
 else continue;
 }
-score = pos;
 }
 scored.push([score, rows[k][3] === 1? 0: 1, name.length, k]);
 }
@@ -986,10 +1101,24 @@ qtyHtml + bcHtml + "</div></div>";
 }
 function filteredCards() {
 var k = rFilter.trim().toLowerCase();
-var arr = k? results.filter(function (it) {
-return String(it.name || "").toLowerCase().indexOf(k) >= 0 ||
-String(it.id || "").indexOf(k) >= 0 || bcOf(it).indexOf(k) >= 0;
-}): results;
+var qu = k? queryUnits(rFilter): null; /* 結果內搜尋與全站搜尋同一套比對（冷藏裡找機無/義美豆/福樂奶也一樣） */
+var arr = results;
+if (k) {
+arr = [];
+results.forEach(function (it, idx) {
+var score = nameScore(String(it.name || "").toLowerCase().replace(/[\s　]/g, ""), qu);
+if (score < 0 &&!qu.wild && qu.norm &&
+(String(it.id || "").indexOf(qu.norm) >= 0 || bcOf(it).indexOf(qu.norm) >= 0)) score = 3000;
+if (score >= 0) arr.push({ it: it, score: score, idx: idx});
+});
+/* 連續對上的排前面、隔字對上的排後面（跟全站搜尋同一原則），
+其餘維持原列表順序（冷藏照目錄順序、常叫照自己排的順序不亂掉） */
+arr.sort(function (a, b) {
+return Math.min(3, Math.floor(a.score / 1000)) -
+Math.min(3, Math.floor(b.score / 1000)) || a.idx - b.idx;
+});
+arr = arr.map(function (x) { return x.it;});
+}
 if (k &&!arr.length) return '<div class="empty">這些結果裡沒有「' + esc(rFilter) + "」</div>";
 if (!arr.length && viewKind === "fav")
 return '<div class="empty">還沒有常叫商品<br>在商品卡右上角點星星，就會加到這裡</div>';
@@ -1065,12 +1194,16 @@ var enrichTimer = null;
 function scheduleEnrich(q, seq, delay) {
 clearTimeout(enrichTimer);
 if (eanOk(q) || /^\d+$/.test(q)) return;
+/* % 是本機萬用字元，線上查詢不帶 %（帶了介面會回錯誤），
+拿掉 % 查跟不打 % 時同一批線上結果補圖/補查無判定 */
+var onlineQ = q.replace(/[%％]/g, "").trim();
+if (!onlineQ || /^\d+$/.test(onlineQ)) return;
 enrichTimer = setTimeout(function () {
-searchCached(q).then(function (j) {
+searchCached(onlineQ).then(function (j) {
 var online = j.items || [];
 rememberImgs(online);
-if (hotTagList.indexOf(q) >= 0 && !PROMO_BY_TAG[q])
-storeTagResult(q, online); /* 順手存標籤快取，下次點即時 */
+if (hotTagList.indexOf(onlineQ) >= 0 && !PROMO_BY_TAG[onlineQ])
+storeTagResult(onlineQ, online); /* 順手存標籤快取，下次點即時 */
 if (seq!== reqSeq || viewKind!== "search") return;
 if (!results.length) { /* 本機沒有、線上專屬分類或新商品 */
 results = online;
@@ -1200,7 +1333,7 @@ if (seq!== reqSeq) return;
 results = j.items || [];
 rememberImgs(results);
 resultInfo = results.length
-? "共 " + results.length + " 項" + (query!== q? "（條碼 " + q + "）": "")
+? "共 " + results.length + " 項" + (eanOk(q) && query!== q? "（條碼 " + q + "）": "")
 : "找不到「" + q + "」相關商品";
 render();
 });
@@ -1214,7 +1347,8 @@ var id = idForBarcode(q);
 return run(id || q);
 });
 } else {
-job = run(q);
+/* 預載未完成先走線上：% 是本機萬用字元，線上查詢拿掉 %，資料到齊改本機比對 */
+job = run(q.replace(/[%％]/g, "").trim() || q);
 }
 job.catch(function (err) {
 if (seq === reqSeq &&!CAT) { resultInfo = "⚠ " + errText(err); render();}
